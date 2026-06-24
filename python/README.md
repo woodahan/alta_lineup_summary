@@ -92,6 +92,23 @@ Create a tab named exactly `Input` with headers:
 - Ultimate is required.
 - USTA is best-effort (auth optional), but include `USTA_SEARCH_URL` to query it each run.
 
+## SSL certificate troubleshooting
+
+If T2 fails with `SSLCertVerificationError: unable to get local issuer certificate`,
+Python cannot verify the HTTPS certificate chain that your browser trusts. This can
+happen on networks that inspect HTTPS traffic and install a local root certificate.
+
+Point `requests` at the local CA bundle from `.env`:
+
+`REQUESTS_CA_BUNDLE=/absolute/path/to/zscaler-bundle.pem`
+
+For this checkout, if you keep the bundle in the `python/` directory, use:
+
+`REQUESTS_CA_BUNDLE=/Users/maggie-wu/repos/alta_lineup_summary/python/zscaler-bundle.pem`
+
+Do not set `verify=False`; it hides certificate problems instead of trusting the
+right certificate authority.
+
 ## Ultimate response debugging
 
 Use this script to inspect what Ultimate search actually returns:
