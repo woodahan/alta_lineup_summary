@@ -35,8 +35,9 @@ or pass `--local-workbook` at runtime.
 Workbook requirements:
 
 - Workbook must be `.xlsx`
-- Input tab must be named exactly `Input`
-- Output tab is named `Output` (created automatically if missing)
+- For multi-team workbooks, input tabs must be named `Roster_<team name>`
+- Each roster output tab is named `Ratings_<team name>` (created automatically if missing)
+- If no `Roster_` tabs exist, the legacy `Input` -> `Output` tabs are used
 
 ## Google Sheets setup (`.env`)
 
@@ -79,7 +80,12 @@ Set in `.env`:
 
 ### 4) Input tab requirements
 
-Create a tab named exactly `Input` with headers:
+For multi-team spreadsheets, create one tab per team named `Roster_<team name>`.
+For example, `Roster_Women_A1` writes to `Ratings_Women_A1`.
+
+If no `Roster_` tabs exist, the CLI falls back to the legacy `Input` tab.
+
+Each roster/input tab needs headers:
 
 - `first_name`
 - `last_name`
@@ -136,7 +142,7 @@ Use this script to inspect what USTA search actually returns:
 It prints status/final URL/content type and saves the full raw body to:
 - `.cache/usta_search_response.txt` (default)
 
-## Input sheet (`Input` tab)
+## Input sheets (`Roster_...` tabs or legacy `Input` tab)
 
 Required columns:
 - `first_name`
@@ -146,7 +152,7 @@ Optional columns:
 - `city_hint`
 - `state_hint` (defaults to `GA`)
 
-## Output sheet (`Output` tab)
+## Output sheets (`Ratings_...` tabs or legacy `Output` tab)
 
 - `first_name`
 - `last_name`
