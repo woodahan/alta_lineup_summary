@@ -1,5 +1,7 @@
 from alta_tool.models import OutputRow
 from alta_tool.io.google import GoogleSheetsClient
+from alta_tool.io.base import SheetJob
+from alta_tool.io import google
 
 
 class FakeWorksheet:
@@ -29,27 +31,43 @@ class FakeWorksheet:
 
 
 class FakeSpreadsheet:
-    def __init__(self):
-        self.input_ws = FakeWorksheet(
-            "Input",
-            [
-                {"first_name": "Jane", "last_name": "Doe", "city_hint": "Atlanta", "state_hint": "GA"},
-                {"first_name": "", "last_name": "Missing"},
-            ],
-        )
-        self.output_ws = FakeWorksheet("Output", [])
+    def __init__(self, worksheets: list[FakeWorksheet] | None = None):
+        self._worksheets = {
+            ws.title: ws
+            for ws in (
+                worksheets
+                or [
+                    FakeWorksheet(
+                        "Input",
+                        [
+                            {
+                                "first_name": "Jane",
+                                "last_name": "Doe",
+                                "city_hint": "Atlanta",
+                                "state_hint": "GA",
+                            },
+                            {"first_name": "", "last_name": "Missing"},
+                        ],
+                    ),
+                    FakeWorksheet("Output", []),
+                ]
+            )
+        }
 
     def worksheet(self, name: str):
-        if name == "Input":
-            return self.input_ws
-        if name == "Output":
-            return self.output_ws
-        raise ValueError(name)
+        try:
+            return self._worksheets[name]
+        except KeyError as exc:
+            raise google.gspread.exceptions.WorksheetNotFound(name) from exc
+
+    def worksheets(self):
+        return list(self._worksheets.values())
 
     def add_worksheet(self, title: str, rows: int, cols: int):
         _ = rows, cols
-        self.output_ws = FakeWorksheet(title, [])
-        return self.output_ws
+        ws = FakeWorksheet(title, [])
+        self._worksheets[title] = ws
+        return ws
 
 
 class FakeGspreadClient:
@@ -71,6 +89,8 @@ def test_sheets_read_and_write(monkeypatch):
     monkeypatch.setattr("alta_tool.io.google.gspread.service_account", fake_service_account)
 
     client = GoogleSheetsClient(service_account_json="/tmp/sa.json", sheet_id="sheet-id")
+    assert client.list_input_jobs() == [SheetJob(input_tab="Input", output_tab="Output")]
+
     queries = client.read_input()
     assert len(queries) == 1
     assert queries[0].first_name == "Jane"
@@ -100,7 +120,7 @@ def test_sheets_read_and_write(monkeypatch):
     ]
     client.write_output(out)
 
-    values, range_name = fake_spreadsheet.output_ws.updated_values
+    values, range_name = fake_spreadsheet.worksheet("Output").updated_values
     assert range_name == "A1"
     assert values[0][0] == "first_name"
     assert values[1][0] == "Jane"
@@ -108,4 +128,41 @@ def test_sheets_read_and_write(monkeypatch):
     assert "winning_rating" in values[0]
     notes_idx = OutputRow.headers().index("notes")
     notes_col = chr(ord("A") + notes_idx)
-    assert (f"{notes_col}:{notes_col}", {"wrapStrategy": "WRAP"}) in fake_spreadsheet.output_ws.formatted_ranges
+    assert (f"{notes_col}:{notes_col}", {"wrapStrategy": "WRAP"}) in fake_spreadsheet.worksheet(
+        "Output"
+    ).formatted_ranges
+
+
+def test_sheets_discovers_roster_tabs_and_writes_paired_ratings(monkeypatch):
+    fake_spreadsheet = FakeSpreadsheet(
+        [
+            FakeWorksheet(
+                "Roster_Women_A1",
+                [{"first_name": "Jane", "last_name": "Doe", "city_hint": "", "state_hint": ""}],
+            ),
+            FakeWorksheet(
+                "Roster_Men_B2",
+                [{"first_name": "John", "last_name": "Roe", "city_hint": "", "state_hint": ""}],
+            ),
+            FakeWorksheet("Ratings_Old", []),
+            FakeWorksheet("Notes", []),
+        ]
+    )
+
+    def fake_service_account(filename: str):
+        assert filename == "/tmp/sa.json"
+        return FakeGspreadClient(fake_spreadsheet)
+
+    monkeypatch.setattr("alta_tool.io.google.gspread.service_account", fake_service_account)
+
+    client = GoogleSheetsClient(service_account_json="/tmp/sa.json", sheet_id="sheet-id")
+    assert client.list_input_jobs() == [
+        SheetJob(input_tab="Roster_Women_A1", output_tab="Ratings_Women_A1"),
+        SheetJob(input_tab="Roster_Men_B2", output_tab="Ratings_Men_B2"),
+    ]
+    assert client.read_input("Roster_Women_A1")[0].first_name == "Jane"
+
+    client.write_output([], "Ratings_Women_A1")
+    values, range_name = fake_spreadsheet.worksheet("Ratings_Women_A1").updated_values
+    assert range_name == "A1"
+    assert values == [OutputRow.headers()]

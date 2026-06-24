@@ -4,3 +4,7 @@ __pycache__/
 .venv/
 .env
 .cache/
+google-sa.json
+*.pem
+*.crt
+*.xlsx

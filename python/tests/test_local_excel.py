@@ -3,15 +3,18 @@ from pathlib import Path
 import pytest
 
 from alta_tool.io.local_excel import LocalExcelClient
+from alta_tool.io.base import SheetJob
 from alta_tool.models import OutputRow
 
 openpyxl = pytest.importorskip("openpyxl")
 
 
-def _make_workbook(path: Path, *, headers: list[str], data_rows: list[list[str]]) -> None:
+def _make_workbook(
+    path: Path, *, headers: list[str], data_rows: list[list[str]], sheet_name: str = "Input"
+) -> None:
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Input"
+    ws.title = sheet_name
     ws.append(headers)
     for row in data_rows:
         ws.append(row)
@@ -30,6 +33,8 @@ def test_local_excel_read_input_and_write_output(tmp_path: Path) -> None:
     )
 
     client = LocalExcelClient(str(workbook))
+    assert client.list_input_jobs() == [SheetJob(input_tab="Input", output_tab="Output")]
+
     queries = client.read_input()
     assert len(queries) == 1
     assert queries[0].first_name == "Jane"
@@ -86,3 +91,55 @@ def test_local_excel_requires_required_headers(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="Input tab missing required columns"):
         LocalExcelClient(str(workbook)).read_input()
+
+
+def test_local_excel_discovers_roster_tabs_and_writes_paired_ratings(tmp_path: Path) -> None:
+    workbook = tmp_path / "players.xlsx"
+    wb = openpyxl.Workbook()
+    wb.active.title = "Notes"
+    women = wb.create_sheet(title="Roster_Women_A1")
+    women.append(["first_name", "last_name", "city_hint", "state_hint"])
+    women.append(["Jane", "Doe", "Atlanta", "ga"])
+    men = wb.create_sheet(title="Roster_Men_B2")
+    men.append(["first_name", "last_name"])
+    men.append(["John", "Roe"])
+    wb.create_sheet(title="Ratings_Old")
+    wb.save(workbook)
+
+    client = LocalExcelClient(str(workbook))
+    assert client.list_input_jobs() == [
+        SheetJob(input_tab="Roster_Women_A1", output_tab="Ratings_Women_A1"),
+        SheetJob(input_tab="Roster_Men_B2", output_tab="Ratings_Men_B2"),
+    ]
+
+    queries = client.read_input("Roster_Women_A1")
+    assert len(queries) == 1
+    assert queries[0].first_name == "Jane"
+    assert queries[0].state_hint == "GA"
+
+    client.write_output([], "Ratings_Women_A1")
+    wb = openpyxl.load_workbook(workbook)
+    assert "Ratings_Women_A1" in wb.sheetnames
+    assert wb["Ratings_Women_A1"].cell(row=1, column=1).value == "first_name"
+
+
+def test_local_excel_clears_existing_ratings_tab(tmp_path: Path) -> None:
+    workbook = tmp_path / "players.xlsx"
+    _make_workbook(
+        workbook,
+        headers=["first_name", "last_name"],
+        data_rows=[["Jane", "Doe"]],
+        sheet_name="Roster_Women_A1",
+    )
+    wb = openpyxl.load_workbook(workbook)
+    ratings = wb.create_sheet(title="Ratings_Women_A1")
+    ratings.append(["stale"])
+    ratings.append(["data"])
+    wb.save(workbook)
+
+    LocalExcelClient(str(workbook)).write_output([], "Ratings_Women_A1")
+
+    wb = openpyxl.load_workbook(workbook)
+    ratings = wb["Ratings_Women_A1"]
+    assert ratings.max_row == 1
+    assert ratings.cell(row=1, column=1).value == "first_name"

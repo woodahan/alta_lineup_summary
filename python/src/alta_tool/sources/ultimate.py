@@ -26,35 +26,59 @@ class UltimateAdapter(SourceAdapter):
         # Ultimate uses form-based sign-in (not JSON credentials).
         login_page = self.session.get(self.login_url, timeout=20)
         login_page.raise_for_status()
+        if not self._looks_like_sign_in_page(login_page.text, login_page.url):
+            self._save_cookies()
+            return True, "ok"
 
         soup = BeautifulSoup(login_page.text, "html.parser")
-        token_input = soup.select_one("input[name='authenticity_token']")
+        form = soup.select_one("form#new_player") or soup.select_one("form")
+        if not form:
+            return False, "unable to find sign-in form on Ultimate login page"
+
+        token_input = form.select_one("input[name='authenticity_token']")
         authenticity_token = token_input.get("value", "").strip() if token_input else ""
+        action = form.get("action", "").strip()
+        post_url = urljoin(login_page.url, action) if action else login_page.url
 
         payload_variants = [
             {
                 "authenticity_token": authenticity_token,
                 "player[email]": self.username or "",
                 "player[password]": self.password or "",
-                "commit": "Sign In",
+                "player[remember_me]": "1",
             },
             {
                 "authenticity_token": authenticity_token,
                 "user[email]": self.username or "",
                 "user[password]": self.password or "",
-                "commit": "Sign In",
             },
         ]
 
+        last_status = None
+        last_url = None
+        last_title = None
         for payload in payload_variants:
-            response = self.session.post(self.login_url, data=payload, timeout=20, allow_redirects=True)
+            response = self.session.post(
+                post_url,
+                data=payload,
+                timeout=20,
+                allow_redirects=True,
+                headers={"Referer": login_page.url},
+            )
+            last_status = response.status_code
+            last_url = response.url
+            response_soup = BeautifulSoup(response.text, "html.parser")
+            last_title = response_soup.title.get_text(" ", strip=True) if response_soup.title else None
             if response.status_code >= 400:
                 continue
             if not self._looks_like_sign_in_page(response.text, response.url):
                 self._save_cookies()
                 return True, "ok"
 
-        return False, "login appears unsuccessful (still on sign-in page)"
+        details = [f"status={last_status}", f"url={last_url}"]
+        if last_title:
+            details.append(f"title={last_title!r}")
+        return False, "login appears unsuccessful (still on sign-in page; " + ", ".join(details) + ")"
 
     def search_player(self, query: PlayerQuery) -> list[CandidateProfile]:
         self.validate_configuration()

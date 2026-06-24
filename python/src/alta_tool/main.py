@@ -98,27 +98,44 @@ def run(
             local_workbook_override=local_workbook,
         )
 
-        log("Reading input rows from 'Input' worksheet...")
-        players = sheets.read_input()
-        if not players:
-            typer.echo("No valid input rows found in Input sheet.")
-            return
-        log(f"Loaded {len(players)} player row(s).")
+        jobs = sheets.list_input_jobs()
+        log(f"Found {len(jobs)} input worksheet(s): {', '.join(job.input_tab for job in jobs)}")
 
-        output_rows = []
-        for idx, player in enumerate(players, start=1):
-            log(f"[{idx}/{len(players)}] Processing {player.first_name} {player.last_name}...")
-            row = process_player(query=player, adapters=adapters)
-            output_rows.append(row)
-            log(f"[{idx}/{len(players)}] Status={row.status}")
+        counts: Counter[str] = Counter()
+        processed_tabs = 0
+        processed_rows = 0
+        for job_idx, job in enumerate(jobs, start=1):
+            log(f"[{job_idx}/{len(jobs)}] Reading input rows from '{job.input_tab}' worksheet...")
+            players = sheets.read_input(job.input_tab)
+            if not players:
+                typer.echo(f"No valid input rows found in {job.input_tab} sheet.")
+                log(f"[{job_idx}/{len(jobs)}] Writing empty results to '{job.output_tab}' worksheet...")
+                sheets.write_output([], job.output_tab)
+                processed_tabs += 1
+                continue
+            log(f"[{job_idx}/{len(jobs)}] Loaded {len(players)} player row(s).")
 
-        log("Writing results to 'Output' worksheet...")
-        sheets.write_output(output_rows)
-        log("Output write complete.")
+            output_rows = []
+            for player_idx, player in enumerate(players, start=1):
+                log(
+                    f"[{job.input_tab} {player_idx}/{len(players)}] "
+                    f"Processing {player.first_name} {player.last_name}..."
+                )
+                row = process_player(query=player, adapters=adapters)
+                output_rows.append(row)
+                counts[row.status] += 1
+                log(f"[{job.input_tab} {player_idx}/{len(players)}] Status={row.status}")
 
-        counts = Counter(row.status for row in output_rows)
+            log(f"[{job_idx}/{len(jobs)}] Writing results to '{job.output_tab}' worksheet...")
+            sheets.write_output(output_rows, job.output_tab)
+            log(f"[{job_idx}/{len(jobs)}] Output write complete.")
+            processed_tabs += 1
+            processed_rows += len(output_rows)
+
         typer.echo(
             "Run complete. "
+            f"tabs={processed_tabs} "
+            f"rows={processed_rows} "
             f"ok={counts.get('ok', 0)} "
             f"ambiguous={counts.get('ambiguous', 0)} "
             f"not_found={counts.get('not_found', 0)} "
